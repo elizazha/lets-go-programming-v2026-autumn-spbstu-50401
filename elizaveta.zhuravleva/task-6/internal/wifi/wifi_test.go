@@ -3,12 +3,11 @@ package wifi_test
 import (
 	"errors"
 	"net"
+	"task-6/internal/wifi"
 	"testing"
 
 	wifilib "github.com/mdlayher/wifi"
 	"github.com/stretchr/testify/require"
-
-	"task-6/internal/wifi"
 )
 
 var errInterfaces = errors.New("interfaces unavailable")
