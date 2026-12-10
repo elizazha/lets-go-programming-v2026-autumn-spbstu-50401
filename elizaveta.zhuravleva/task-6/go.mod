@@ -2,10 +2,12 @@ module task-6
 
 go 1.27.1
 
-require github.com/mdlayher/wifi v0.10.0
+require (
+	github.com/DATA-DOG/go-sqlmock v1.5.2
+	github.com/mdlayher/wifi v0.10.0
+)
 
 require (
-	github.com/DATA-DOG/go-sqlmock v1.5.2 // indirect
 	github.com/google/go-cmp v0.7.0 // indirect
 	github.com/mdlayher/genetlink v1.4.0 // indirect
 	github.com/mdlayher/netlink v1.11.2 // indirect
