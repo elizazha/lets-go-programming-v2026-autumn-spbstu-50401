@@ -1,18 +1,23 @@
-package wifi
+package wifi_test
 
 import (
 	"errors"
 	"net"
-	"reflect"
 	"testing"
 
 	wifilib "github.com/mdlayher/wifi"
+	"github.com/stretchr/testify/require"
+
+	"task-6/internal/wifi"
 )
 
+var errInterfaces = errors.New("interfaces unavailable")
+
 func TestWiFiServiceInterfaces(t *testing.T) {
+	t.Parallel()
+
 	firstAddr := net.HardwareAddr{0x02, 0x00, 0x00, 0x00, 0x00, 0x01}
 	secondAddr := net.HardwareAddr{0x02, 0x00, 0x00, 0x00, 0x00, 0x02}
-
 	cases := []struct {
 		name       string
 		interfaces []*wifilib.Interface
@@ -37,40 +42,35 @@ func TestWiFiServiceInterfaces(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			handle := &MockWiFiHandle{}
+			t.Parallel()
+
+			handle := NewMockWiFiHandle(t)
 			handle.On("Interfaces").Return(tc.interfaces, nil).Twice()
-			service := New(handle)
+			service := wifi.New(handle)
 
 			addrs, err := service.GetAddresses()
-			if err != nil || !reflect.DeepEqual(addrs, tc.wantAddrs) {
-				t.Errorf("GetAddresses() = (%v, %v), want (%v, nil)", addrs, err, tc.wantAddrs)
-			}
+			require.NoError(t, err)
+			require.Equal(t, tc.wantAddrs, addrs)
 
 			names, err := service.GetNames()
-			if err != nil || !reflect.DeepEqual(names, tc.wantNames) {
-				t.Errorf("GetNames() = (%v, %v), want (%v, nil)", names, err, tc.wantNames)
-			}
-
-			handle.AssertExpectations(t)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantNames, names)
 		})
 	}
 }
 
 func TestWiFiServiceInterfacesError(t *testing.T) {
-	wantErr := errors.New("interfaces unavailable")
-	handle := &MockWiFiHandle{}
-	handle.On("Interfaces").Return(nil, wantErr).Twice()
-	service := New(handle)
+	t.Parallel()
+
+	handle := NewMockWiFiHandle(t)
+	handle.On("Interfaces").Return(nil, errInterfaces).Twice()
+	service := wifi.New(handle)
 
 	addrs, err := service.GetAddresses()
-	if addrs != nil || !errors.Is(err, wantErr) {
-		t.Errorf("GetAddresses() = (%v, %v), want (nil, %v)", addrs, err, wantErr)
-	}
+	require.ErrorIs(t, err, errInterfaces)
+	require.Nil(t, addrs)
 
 	names, err := service.GetNames()
-	if names != nil || !errors.Is(err, wantErr) {
-		t.Errorf("GetNames() = (%v, %v), want (nil, %v)", names, err, wantErr)
-	}
-
-	handle.AssertExpectations(t)
+	require.ErrorIs(t, err, errInterfaces)
+	require.Nil(t, names)
 }

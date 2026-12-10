@@ -1,124 +1,100 @@
-package db
+package db_test
 
 import (
 	"errors"
-	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/stretchr/testify/require"
+
+	"task-6/internal/db"
 )
 
-func TestDBServiceNames(t *testing.T) {
-	methods := []struct {
-		name  string
-		query string
-		call  func(DBService) ([]string, error)
-		want  []string
+var (
+	errQuery = errors.New("query failed")
+	errRow   = errors.New("reading next row failed")
+)
+
+func TestGetNames(t *testing.T) {
+	t.Parallel()
+
+	testNames(t, "SELECT name FROM users", []string{"Anna", "Anna", "Ivan"}, db.DBService.GetNames)
+}
+
+func TestGetUniqueNames(t *testing.T) {
+	t.Parallel()
+
+	testNames(t, "SELECT DISTINCT name FROM users", []string{"Anna", "Ivan"}, db.DBService.GetUniqueNames)
+}
+
+func testNames(t *testing.T, sql string, names []string, call func(db.DBService) ([]string, error)) {
+	t.Helper()
+
+	rows := sqlmock.NewRows([]string{"name"})
+	for _, name := range names {
+		rows.AddRow(name)
+	}
+
+	cases := []struct {
+		name      string
+		rows      *sqlmock.Rows
+		queryErr  error
+		want      []string
+		wantErr   error
+		errPrefix string
 	}{
+		{name: "success", rows: rows, want: names},
+		{name: "empty", rows: sqlmock.NewRows([]string{"name"})},
+		{name: "query_error", queryErr: errQuery, wantErr: errQuery, errPrefix: "db query:"},
 		{
-			name:  "GetNames",
-			query: "SELECT name FROM users",
-			call:  DBService.GetNames,
-			want:  []string{"Anna", "Anna", "Ivan"},
+			name:      "scan_error",
+			rows:      sqlmock.NewRows([]string{"name"}).AddRow(nil),
+			errPrefix: "rows scanning:",
 		},
 		{
-			name:  "GetUniqueNames",
-			query: "SELECT DISTINCT name FROM users",
-			call:  DBService.GetUniqueNames,
-			want:  []string{"Anna", "Ivan"},
+			name: "row_error",
+			rows: sqlmock.NewRows([]string{"name"}).
+				AddRow("Anna").
+				AddRow("Ivan").
+				RowError(1, errRow),
+			wantErr:   errRow,
+			errPrefix: "rows error:",
 		},
 	}
 
-	for _, method := range methods {
-		t.Run(method.name, func(t *testing.T) {
-			names := sqlmock.NewRows([]string{"name"})
-			for _, name := range method.want {
-				names.AddRow(name)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			mockDB, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
+			require.NoError(t, err)
+
+			t.Cleanup(func() {
+				_ = mockDB.Close()
+			})
+
+			query := mock.ExpectQuery(sql)
+
+			if tc.queryErr != nil {
+				query.WillReturnError(tc.queryErr)
+			} else {
+				query.WillReturnRows(tc.rows).RowsWillBeClosed()
 			}
 
-			queryErr := errors.New("query failed")
-			rowErr := errors.New("reading next row failed")
+			got, err := call(db.New(mockDB))
 
-			cases := []struct {
-				name      string
-				rows      *sqlmock.Rows
-				queryErr  error
-				want      []string
-				errPrefix string
-				wantErr   error
-			}{
-				{
-					name: "success",
-					rows: names,
-					want: method.want,
-				},
-				{
-					name: "empty_result",
-					rows: sqlmock.NewRows([]string{"name"}),
-				},
-				{
-					name:      "query_error",
-					queryErr:  queryErr,
-					errPrefix: "db query:",
-					wantErr:   queryErr,
-				},
-				{
-					name:      "scan_error",
-					rows:      sqlmock.NewRows([]string{"name"}).AddRow(nil),
-					errPrefix: "rows scanning:",
-				},
-				{
-					name: "row_error",
-					rows: sqlmock.NewRows([]string{"name"}).
-						AddRow("Anna").
-						AddRow("Ivan").
-						RowError(1, rowErr),
-					errPrefix: "rows error:",
-					wantErr:   rowErr,
-				},
+			if tc.errPrefix == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tc.errPrefix)
 			}
 
-			for _, tc := range cases {
-				t.Run(tc.name, func(t *testing.T) {
-					mockDB, mock, err := sqlmock.New(
-						sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual),
-					)
-					if err != nil {
-						t.Fatal(err)
-					}
-					t.Cleanup(func() {
-						_ = mockDB.Close()
-					})
-
-					query := mock.ExpectQuery(method.query)
-					if tc.queryErr != nil {
-						query.WillReturnError(tc.queryErr)
-					} else {
-						query.WillReturnRows(tc.rows).RowsWillBeClosed()
-					}
-
-					got, err := method.call(New(mockDB))
-
-					if tc.errPrefix == "" {
-						if err != nil {
-							t.Errorf("unexpected error: %v", err)
-						}
-					} else if err == nil || !strings.HasPrefix(err.Error(), tc.errPrefix) {
-						t.Errorf("error = %v, want prefix %q", err, tc.errPrefix)
-					}
-
-					if tc.wantErr != nil && !errors.Is(err, tc.wantErr) {
-						t.Errorf("error = %v, want wrapped error %v", err, tc.wantErr)
-					}
-					if !reflect.DeepEqual(got, tc.want) {
-						t.Errorf("result = %#v, want %#v", got, tc.want)
-					}
-					if err := mock.ExpectationsWereMet(); err != nil {
-						t.Error(err)
-					}
-				})
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
 			}
+
+			require.Equal(t, tc.want, got)
+			require.NoError(t, mock.ExpectationsWereMet())
 		})
 	}
 }
